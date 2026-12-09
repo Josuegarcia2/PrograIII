@@ -4,13 +4,11 @@ from mysql.connector import Error
 
 
 class Conexion:
-    
-
-    def __init__(self):
-        self.host = os.environ.get("DB_HOST", "localhost")
-        self.user = os.environ.get("DB_USER", "root")
-        self.password = os.environ.get("DB_PASSWORD", "")
-        self.database = os.environ.get("DB_NAME", "pastelitos_abuela")
+    def __init__(self, host=None, user=None, password=None, database=None):
+        self.host = host or os.environ.get("DB_HOST", "localhost")
+        self.user = user or os.environ.get("DB_USER", "root")
+        self.password = password if password is not None else os.environ.get("DB_PASSWORD", "")
+        self.database = database or os.environ.get("DB_NAME", "pastelitos_abuela")
         self.connection = None
 
     def conectar(self):
@@ -21,7 +19,7 @@ class Conexion:
                 password=self.password,
                 database=self.database,
             )
-            if self.connection.is_connected():
+            if self.connection and self.connection.is_connected():
                 return self.connection
         except Error as e:
             print(f"Error al conectar con la base de datos: {e}")
@@ -29,4 +27,7 @@ class Conexion:
 
     def desconectar(self):
         if self.connection and self.connection.is_connected():
-            self.connection.close()
+            try:
+                self.connection.close()
+            except Error as e:
+                print(f"Error al cerrar la conexión: {e}")

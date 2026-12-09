@@ -7,16 +7,20 @@ def _cerrar(cursor, instancia):
             cursor.close()
         except Exception:
             pass
-    instancia.desconectar()
+    if instancia is not None:
+        instancia.desconectar()
 
 
 class CRUDProductos:
-    def __init__(self):
-        pass
+    def __init__(self, conexion_factory=Conexion):
+        self._conexion_factory = conexion_factory
+
+    def _obtener_conexion(self):
+        instancia = self._conexion_factory()
+        return instancia, instancia.conectar()
 
     def obtener_productos(self, solo_activos=True):
-        instancia = Conexion()
-        conn = instancia.conectar()
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return []
         cursor = None
@@ -41,8 +45,7 @@ class CRUDProductos:
             _cerrar(cursor, instancia)
 
     def obtener_categorias(self):
-        instancia = Conexion()
-        conn = instancia.conectar()
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return []
         cursor = None
@@ -56,10 +59,10 @@ class CRUDProductos:
         finally:
             _cerrar(cursor, instancia)
 
-    def agregar_producto(self, nombre, descripcion, precio, imagen, stock=10,
-                         id_categoria=1, ingredientes=""):
-        instancia = Conexion()
-        conn = instancia.conectar()
+    def agregar_producto(
+        self, nombre, descripcion, precio, imagen, stock=10, id_categoria=1, ingredientes=""
+    ):
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return False, "Error de conexión a la base de datos."
         cursor = None
@@ -70,8 +73,9 @@ class CRUDProductos:
                     (nombre, descripcion, precio, stock, imagen, id_categoria, ingredientes, estado)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, 1)
             """
-            cursor.execute(sql, (nombre, descripcion, precio, stock, imagen,
-                                 id_categoria, ingredientes))
+            cursor.execute(
+                sql, (nombre, descripcion, precio, stock, imagen, id_categoria, ingredientes)
+            )
             conn.commit()
             return True, "Producto guardado correctamente."
         except Exception as e:
@@ -81,10 +85,18 @@ class CRUDProductos:
         finally:
             _cerrar(cursor, instancia)
 
-    def actualizar_producto(self, id_producto, nombre, descripcion, precio, stock,
-                            id_categoria, ingredientes="", imagen=None):
-        instancia = Conexion()
-        conn = instancia.conectar()
+    def actualizar_producto(
+        self,
+        id_producto,
+        nombre,
+        descripcion,
+        precio,
+        stock,
+        id_categoria,
+        ingredientes="",
+        imagen=None,
+    ):
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return False, "Error de conexión a la base de datos."
         cursor = None
@@ -97,8 +109,16 @@ class CRUDProductos:
                         id_categoria=%s, ingredientes=%s, imagen=%s
                     WHERE id_producto=%s
                 """
-                params = (nombre, descripcion, precio, stock, id_categoria,
-                          ingredientes, imagen, id_producto)
+                params = (
+                    nombre,
+                    descripcion,
+                    precio,
+                    stock,
+                    id_categoria,
+                    ingredientes,
+                    imagen,
+                    id_producto,
+                )
             else:
                 sql = """
                     UPDATE productos
@@ -106,9 +126,19 @@ class CRUDProductos:
                         id_categoria=%s, ingredientes=%s
                     WHERE id_producto=%s
                 """
-                params = (nombre, descripcion, precio, stock, id_categoria,
-                          ingredientes, id_producto)
+                params = (
+                    nombre,
+                    descripcion,
+                    precio,
+                    stock,
+                    id_categoria,
+                    ingredientes,
+                    id_producto,
+                )
             cursor.execute(sql, params)
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return False, "Producto no encontrado."
             conn.commit()
             return True, "Producto actualizado correctamente."
         except Exception as e:
@@ -119,14 +149,16 @@ class CRUDProductos:
             _cerrar(cursor, instancia)
 
     def desactivar_producto(self, id_producto):
-        instancia = Conexion()
-        conn = instancia.conectar()
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return False, "Error de conexión a la base de datos."
         cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute("UPDATE productos SET estado = 0 WHERE id_producto = %s", (id_producto,))
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return False, "Producto no encontrado."
             conn.commit()
             return True, "Producto quitado del catálogo."
         except Exception as e:

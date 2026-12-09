@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import re
 from werkzeug.security import generate_password_hash, check_password_hash
 from modulos.conexion import Conexion
 
@@ -10,19 +11,24 @@ def _cerrar(cursor, instancia):
             cursor.close()
         except Exception:
             pass
-    instancia.desconectar()
+    if instancia is not None:
+        instancia.desconectar()
 
 
 def _es_hash_antiguo(valor):
+    if not valor or not isinstance(valor, str):
+        return False
     return len(valor) == 64 and all(c in "0123456789abcdef" for c in valor.lower())
 
 
 class CRUDUsuarios:
-    def __init__(self):
-        pass
+    def __init__(self, conexion_factory=Conexion):
+        self._conexion_factory = conexion_factory
 
-    # 
-    # Contraseñas
+    def _obtener_conexion(self):
+        instancia = self._conexion_factory()
+        return instancia, instancia.conectar()
+
     def hash_password(self, password):
         return generate_password_hash(password)
 
@@ -30,7 +36,6 @@ class CRUDUsuarios:
         return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
     def _verificar_password(self, password, guardado):
-        """Devuelve (ok, necesita_migrar)."""
         if not guardado:
             return False, False
         if _es_hash_antiguo(guardado):
@@ -41,32 +46,48 @@ class CRUDUsuarios:
         except Exception:
             return False, False
 
-    # Registro / login
-    
     def registrar_usuario(self, nombre_completo, correo, telefono, password, id_rol=2):
-        instancia = Conexion()
-        conn = instancia.conectar()
+        nombre_limpio = (nombre_completo or "").strip()
+        correo_limpio = (correo or "").strip().lower()
+        telefono_limpio = (telefono or "").strip()
+
+        if len(nombre_limpio) < 2:
+            return False, "Ingresa tu nombre completo."
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", correo_limpio):
+            return False, "Correo electrónico no válido."
+        if id_rol not in (1, 2):
+            id_rol = 2
+
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return False, "Error de conexión a MySQL."
 
         cursor = None
         try:
-            correo = correo.strip().lower()
             cursor = conn.cursor()
-            cursor.execute("SELECT id_usuario FROM usuarios WHERE correo = %s", (correo,))
+            cursor.execute("SELECT id_usuario FROM usuarios WHERE correo = %s", (correo_limpio,))
             if cursor.fetchone():
                 return False, "El correo electrónico ya está registrado."
 
-            partes = nombre_completo.strip().split(" ", 1)
-            nombre = partes[0]
-            apellido = partes[1] if len(partes) > 1 else ""
+            partes = nombre_limpio.split(" ", 1)
+            nombre = partes[0][:50]
+            apellido = (partes[1] if len(partes) > 1 else "")[:50]
 
             sql = """
                 INSERT INTO usuarios (nombre, apellido, correo, telefono, password, id_rol, estado)
                 VALUES (%s, %s, %s, %s, %s, %s, 1)
             """
-            cursor.execute(sql, (nombre, apellido, correo, telefono or "",
-                                 self.hash_password(password), id_rol))
+            cursor.execute(
+                sql,
+                (
+                    nombre,
+                    apellido,
+                    correo_limpio,
+                    telefono_limpio[:20],
+                    self.hash_password(password),
+                    id_rol,
+                ),
+            )
             conn.commit()
             return True, "Registro exitoso"
         except Exception as e:
@@ -77,19 +98,21 @@ class CRUDUsuarios:
             _cerrar(cursor, instancia)
 
     def autenticar_usuario(self, correo, password):
-        instancia = Conexion()
-        conn = instancia.conectar()
+        correo_limpio = (correo or "").strip().lower()
+        if not correo_limpio or not password:
+            return None, "Correo o contraseña incorrectos."
+
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return None, "Error de conexión."
 
         cursor = None
         try:
-            correo = (correo or "").strip().lower()
             cursor = conn.cursor(dictionary=True)
             cursor.execute(
                 "SELECT id_usuario, nombre, apellido, correo, password, id_rol, estado "
                 "FROM usuarios WHERE correo = %s",
-                (correo,),
+                (correo_limpio,),
             )
             usuario = cursor.fetchone()
             if not usuario:
@@ -121,18 +144,19 @@ class CRUDUsuarios:
         finally:
             _cerrar(cursor, instancia)
 
-    # Administración de usuarios
-    
     def obtener_todos_usuarios(self):
-        instancia = Conexion()
-        conn = instancia.conectar()
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return []
         cursor = None
         try:
             cursor = conn.cursor(dictionary=True)
             cursor.execute(
-                "SELECT id_usuario, nombre, apellido, correo, id_rol, estado FROM usuarios"
+                "SELECT u.id_usuario, u.nombre, u.apellido, u.correo, u.telefono, "
+                "u.id_rol, r.nombre_rol AS rol, u.estado "
+                "FROM usuarios u "
+                "JOIN roles r ON r.id_rol = u.id_rol "
+                "ORDER BY u.id_usuario"
             )
             return cursor.fetchall()
         except Exception as e:
@@ -144,16 +168,19 @@ class CRUDUsuarios:
     def actualizar_rol_usuario(self, id_usuario, nuevo_rol):
         if nuevo_rol not in (1, 2):
             return False, "Rol no válido."
-        instancia = Conexion()
-        conn = instancia.conectar()
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return False, "Error de conexión."
         cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE usuarios SET id_rol = %s WHERE id_usuario = %s", (nuevo_rol, id_usuario)
+                "UPDATE usuarios SET id_rol = %s WHERE id_usuario = %s",
+                (nuevo_rol, id_usuario),
             )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return False, "Usuario no encontrado."
             conn.commit()
             return True, "Rol actualizado con éxito."
         except Exception as e:
@@ -166,16 +193,19 @@ class CRUDUsuarios:
     def cambiar_estado_usuario(self, id_usuario, estado):
         if estado not in (0, 1):
             return False, "Estado no válido."
-        instancia = Conexion()
-        conn = instancia.conectar()
+        instancia, conn = self._obtener_conexion()
         if not conn:
             return False, "Error de conexión."
         cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE usuarios SET estado = %s WHERE id_usuario = %s", (estado, id_usuario)
+                "UPDATE usuarios SET estado = %s WHERE id_usuario = %s",
+                (estado, id_usuario),
             )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return False, "Usuario no encontrado."
             conn.commit()
             return True, "Usuario activado." if estado == 1 else "Usuario desactivado."
         except Exception as e:
