@@ -808,6 +808,78 @@ function configurarChatIA() {
 }
 
 /* ---------------- ADMIN ---------------- */
+function renderizarGraficoVentasSemana(semana) {
+  const cont = document.getElementById("grafico-ventas-semana");
+  const resumenEl = document.getElementById("resumen-grafico-semana");
+  if (!cont) return;
+
+  const rawLabels = Array.isArray(semana?.labels) ? semana.labels : [];
+  const rawValores = Array.isArray(semana?.valores) ? semana.valores : [];
+
+  const pares = rawLabels
+    .map((label, idx) => ({
+      label: String(label ?? ""),
+      valor: Number(rawValores[idx] ?? 0) || 0,
+    }))
+    .filter((item) => /^(Lun|Mar|Mi[eé]|Jue|Vie)\b/i.test(item.label.trim()));
+
+  const totalSemana = pares.reduce((acc, p) => acc + p.valor, 0);
+  if (resumenEl) {
+    resumenEl.textContent = `Acumulado reciente: $${totalSemana.toFixed(2)}`;
+  }
+
+  if (pares.length === 0) {
+    cont.innerHTML = `<div class="text-center text-muted small py-4">Sin datos de ventas de lunes a viernes todavía.</div>`;
+    return;
+  }
+
+  const maxValor = Math.max(...pares.map((p) => p.valor), 1);
+  const ancho = 600;
+  const alto = 155;
+  const margenIzq = 16;
+  const margenDer = 16;
+  const altoAreaBarra = 92;
+  const baseY = 118;
+  const pasoX = (ancho - margenIzq - margenDer) / pares.length;
+  const anchoBarra = Math.min(46, Math.max(24, pasoX * 0.45));
+
+  const barrasSvg = pares
+    .map((p, i) => {
+      const centroX = margenIzq + pasoX * i + pasoX / 2;
+      const x = centroX - anchoBarra / 2;
+      const alturaBarra = p.valor > 0 ? Math.max(8, (p.valor / maxValor) * altoAreaBarra) : 3;
+      const y = baseY - alturaBarra;
+      const colorBarra = p.valor > 0 ? "#d96b27" : "#e5dfd7";
+
+      return `
+        <g>
+          <text x="${centroX.toFixed(1)}" y="${(y - 6).toFixed(1)}"
+                text-anchor="middle" font-size="11" font-weight="600" fill="#4a2c18">
+            $${p.valor.toFixed(2)}
+          </text>
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${anchoBarra.toFixed(1)}"
+                height="${alturaBarra.toFixed(1)}" rx="6" fill="${colorBarra}">
+            <title>${escapeHtml(p.label)}: $${p.valor.toFixed(2)}</title>
+          </rect>
+          <text x="${centroX.toFixed(1)}" y="${(baseY + 18).toFixed(1)}"
+                text-anchor="middle" font-size="11" fill="#6c757d">
+            ${escapeHtml(p.label)}
+          </text>
+        </g>
+      `;
+    })
+    .join("");
+
+  cont.innerHTML = `
+    <svg viewBox="0 0 ${ancho} ${alto}" class="w-100" style="max-height: 170px;" role="img"
+         aria-label="Gráfico de ventas de lunes a viernes">
+      <line x1="${margenIzq}" y1="${baseY}" x2="${ancho - margenDer}" y2="${baseY}"
+            stroke="#e9ecef" stroke-width="1.5" />
+      ${barrasSvg}
+    </svg>
+  `;
+}
+
 async function cargarEstadisticasAdmin() {
   try {
     const res = await fetch(`${API_URL}/admin/estadisticas`);
@@ -825,6 +897,8 @@ async function cargarEstadisticasAdmin() {
     if (hoyEl) hoyEl.textContent = String(pedidosHoy);
     if (cliEl) cliEl.textContent = String(clientes);
     if (venEl) venEl.textContent = `$${ventas.toFixed(2)}`;
+
+    renderizarGraficoVentasSemana(data.semana);
   } catch (err) {
     console.error("Error cargando estadísticas admin:", err);
   }

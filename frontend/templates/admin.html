@@ -47,6 +47,22 @@
       </div>
     </div>
 
+    <!-- Mini gráfico de ventas (Lunes a Viernes) -->
+    <div class="card border-0 shadow-sm rounded-4 p-3 mb-4 bg-white">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+        <div>
+          <h6 class="fw-bold text-cafe mb-0">
+            <i class="fa-solid fa-chart-column me-1"></i> Ventas de lunes a viernes
+          </h6>
+          <small class="text-muted">Rendimiento en días laborables · Pastelitos a $0.50 (2 coras)</small>
+        </div>
+        <span id="resumen-grafico-semana" class="badge bg-light text-dark border">
+          Acumulado reciente: $0.00
+        </span>
+      </div>
+      <div id="grafico-ventas-semana" class="w-100" style="min-height: 150px;"></div>
+    </div>
+
     <ul class="nav nav-pills mb-4" id="adminTabs" role="tablist">
       <li class="nav-item" role="presentation">
         <button class="nav-link active fw-semibold" data-bs-toggle="pill" data-bs-target="#admin-productos"
